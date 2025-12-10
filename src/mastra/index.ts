@@ -23,7 +23,4 @@ export const mastra = new Mastra({
       enabled: true,
     },
   },
-  bundler: {
-    externals: ['difflib'],
-  }
 });

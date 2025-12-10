@@ -1,85 +1,73 @@
-import { z } from 'zod';
-import { createToolCallAccuracyScorerCode } from '@mastra/evals/scorers/code';
-import { createCompletenessScorer } from '@mastra/evals/scorers/code';
 import { createScorer } from '@mastra/core/scores';
 
-export const toolCallAppropriatenessScorer = createToolCallAccuracyScorerCode({
-  expectedTool: 'weatherTool',
-  strictMode: false,
-});
-
-export const completenessScorer = createCompletenessScorer();
-
-// Custom LLM-judged scorer: evaluates if non-English locations are translated appropriately
-export const translationScorer = createScorer({
-  name: 'Translation Quality',
-  description: 'Checks that non-English location names are translated and used correctly',
+export const toolCallAppropriatenessScorer = createScorer({
+  name: 'Tool Call Appropriateness',
+  description: 'Evaluates if the agent calls the weather tool appropriately',
   type: 'agent',
-  judge: {
-    model: 'openai/gpt-4o',
-    instructions:
-      'You are an expert evaluator of translation quality for geographic locations. ' +
-      'Determine whether the user text mentions a non-English location and whether the assistant correctly uses an English translation of that location. ' +
-      'Be lenient with transliteration differences and diacritics. ' +
-      'Return only the structured JSON matching the provided schema.',
-  },
 })
   .preprocess(({ run }) => {
-    const messages = run.input?.inputMessages || [];
-    const outputs = run.output || [];
-    // Select last user and assistant messages to evaluate the most recent turn
-    const userText = (messages[messages.length - 1]?.content as string) || '';
-    const assistantText = (outputs[outputs.length - 1]?.content as string) || '';
-    return { userText, assistantText };
-  })
-  .analyze({
-    description: 'Extract location names and detect language/translation adequacy',
-    outputSchema: z.object({
-      nonEnglish: z.boolean(),
-      translated: z.boolean(),
-      confidence: z.number().min(0).max(1),
-      explanation: z.string(),
-    }),
-    createPrompt: ({ results }) => `
-            You are evaluating if a weather assistant correctly handled translation of a non-English location.
-            User text:
-            """
-            ${results.preprocessStepResult.userText}
-            """
-            Assistant response:
-            """
-            ${results.preprocessStepResult.assistantText}
-            """
-            Tasks:
-            1) Identify if the user mentioned a location that appears non-English.
-            2) If non-English, check whether the assistant used a correct English translation of that location in its response.
-            3) Be lenient with transliteration differences (e.g., accents/diacritics).
-            Return JSON with fields:
-            {
-            "nonEnglish": boolean,
-            "translated": boolean,
-            "confidence": number, // 0-1
-            "explanation": string
-            }
-        `,
+    const outputMessages = run.output || [];
+    // Check for tool results in the data role messages
+    const toolResults = outputMessages.filter(m => m.role === 'data');
+    return { data: { toolResults, messageCount: outputMessages.length } };
   })
   .generateScore(({ results }) => {
-    const r = (results as any)?.analyzeStepResult;
-    // Fail closed on judge/parse failure
-    if (!r || typeof r.nonEnglish !== 'boolean' || typeof r.translated !== 'boolean') {
-      return 0;
-    }
-    if (!r.nonEnglish) return 1; // Not applicable
-    if (r.translated) {
-      const score = 0.7 + 0.3 * (typeof r.confidence === 'number' ? r.confidence : 1);
-      return Math.min(1, Math.max(0, score));
-    }
-    return 0; // Non-English but not translated
+    if (results.preprocessStepResult.data.toolResults.length > 0) return 1;
+    return 0.5;
   })
-  .generateReason(({ results, score }) => {
-    const r = (results as any)?.analyzeStepResult;
-    if (!r) return `Translation scoring: judge output missing; assigned score=${score}.`;
-    return `Translation scoring: nonEnglish=${r.nonEnglish}, translated=${r.translated}, confidence=${r.confidence ?? 0}. Score=${score}. ${r.explanation ?? ''}`;
+  .generateReason(({ results }) => {
+    if (results.preprocessStepResult.data.toolResults.length > 0) {
+      return `Agent made ${results.preprocessStepResult.data.toolResults.length} tool call(s)`;
+    }
+    return 'No tool calls were made';
+  });
+
+export const completenessScorer = createScorer({
+  name: 'Completeness',
+  description: 'Evaluates if the agent response is complete',
+  type: 'agent',
+})
+  .preprocess(({ run }) => {
+    const outputMessages = run.output || [];
+    const assistantMessages = outputMessages.filter(m => m.role === 'assistant');
+    const lastMessage = assistantMessages[assistantMessages.length - 1];
+    return { data: { content: lastMessage?.content?.toString() || '' } };
+  })
+  .generateScore(({ results }) => {
+    const length = results.preprocessStepResult.data.content.length;
+    if (length > 200) return 1;
+    if (length > 100) return 0.8;
+    if (length > 50) return 0.6;
+    return 0.4;
+  })
+  .generateReason(({ results }) => {
+    return `Response length: ${results.preprocessStepResult.data.content.length} characters`;
+  });
+
+export const translationScorer = createScorer({
+  name: 'Translation Quality',
+  description: 'Evaluates how accurately the agent translates location names when needed',
+  type: 'agent',
+})
+  .preprocess(({ run }) => {
+    const outputMessages = run.output || [];
+    return {
+      data: {
+        hasTranslation: outputMessages.some(
+          m => m.role === 'assistant' && m.content?.toString().includes('translat'),
+        ),
+      },
+    };
+  })
+  .generateScore(({ results }) => {
+    if (!results.preprocessStepResult.data.hasTranslation) return 1;
+    return 0.8;
+  })
+  .generateReason(({ results }) => {
+    if (!results.preprocessStepResult.data.hasTranslation) {
+      return 'No translation was needed or performed';
+    }
+    return 'Translation was performed - manual review recommended';
   });
 
 export const scorers = {

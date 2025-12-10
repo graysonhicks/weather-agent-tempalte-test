@@ -14,17 +14,15 @@
   "description": "One Agent, one Workflow, one Tool, and some Scorers to bring you the weather in your city.",
   "type": "module",
   "dependencies": {
-    "@mastra/core": "latest",
-    "@mastra/evals": "latest",
-    "@mastra/loggers": "latest",
-    "@mastra/libsql": "latest",
-    "@mastra/memory": "latest",
-    "difflib": "0.2.4",
+    "@mastra/core": "0.24.7",
+"@mastra/loggers": "^0.10.19",
+    "@mastra/libsql": "^0.16.4",
+    "@mastra/memory": "^0.15.13",
     "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/node": "^22.15.29",
-    "mastra": "latest",
+    "mastra": "0.17.7",
     "typescript": "^5.8.3"
   }
 }
